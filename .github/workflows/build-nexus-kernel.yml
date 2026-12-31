@@ -1,0 +1,106 @@
+name: Build Nexus ATV Kernel 6.12 (Realtek 8852BE-VT WiFi 6)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-kernel:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex libssl-dev libelf-dev dwarves \
+            build-essential git cpio kmod squashfs-tools zstd xz-utils
+
+      - name: Clone android-generic/kernel-zenith (6.12_android-x86)
+        run: |
+          git clone --depth 1 --branch 6.12_android-x86 \
+            https://github.com/android-generic/kernel-zenith.git kernel-src
+
+      - name: Configure kernel for HP Intel i3-N305 + Realtek 8852BE-VT (10EC:B520)
+        working-directory: kernel-src
+        run: |
+          make ARCH=x86_64 android-x86_64_defconfig
+
+          # Realtek 8852BE-VT Wi-Fi 6 (PCI 10EC:B520) + full rtw89 family
+          ./scripts/config --module CONFIG_RTW89
+          ./scripts/config --module CONFIG_RTW89_CORE
+          ./scripts/config --module CONFIG_RTW89_PCI
+          ./scripts/config --module CONFIG_RTW89_8852B_COMMON
+          ./scripts/config --module CONFIG_RTW89_8852BT
+          ./scripts/config --module CONFIG_RTW89_8852BTE
+          ./scripts/config --module CONFIG_RTW89_8852BE
+          ./scripts/config --module CONFIG_RTW89_8852CE
+
+          # ZSTD/XZ compressed firmware loader (system/vendor/firmware/*.bin.zst)
+          ./scripts/config --enable CONFIG_FW_LOADER_COMPRESS
+          ./scripts/config --enable CONFIG_FW_LOADER_COMPRESS_ZSTD
+          ./scripts/config --enable CONFIG_FW_LOADER_COMPRESS_XZ
+
+          # Built-in filesystems for dual-boot on Windows 11 NTFS / exFAT + SquashFS
+          ./scripts/config --enable CONFIG_NTFS3_FS
+          ./scripts/config --enable CONFIG_NTFS3_LZX_XPRESS
+          ./scripts/config --enable CONFIG_NLS_UTF8
+          ./scripts/config --enable CONFIG_EXFAT_FS
+          ./scripts/config --enable CONFIG_FUSE_FS
+          ./scripts/config --enable CONFIG_SQUASHFS_XZ
+          ./scripts/config --enable CONFIG_SQUASHFS_ZSTD
+          ./scripts/config --enable CONFIG_SQUASHFS_LZ4
+
+          # Android 16 (LineageOS 23.2) requirements + Bluetooth Realtek
+          ./scripts/config --enable CONFIG_ANDROID_BINDER_IPC
+          ./scripts/config --enable CONFIG_ANDROID_BINDERFS
+          ./scripts/config --enable CONFIG_MEMFD_CREATE
+          ./scripts/config --enable CONFIG_BT_HCIBTUSB_RTL
+          ./scripts/config --disable CONFIG_MODULE_SIG
+          ./scripts/config --disable CONFIG_DEBUG_INFO
+
+          make ARCH=x86_64 olddefconfig
+
+          echo "=== VERIFYING REQUIRED CONFIGS ==="
+          grep -E "^CONFIG_(RTW89|FW_LOADER_COMPRESS|NTFS3_FS|NLS_UTF8|ANDROID_BINDER|DRM_I915)" .config
+          grep -q "^CONFIG_RTW89_8852BTE=m" .config
+          grep -q "^CONFIG_FW_LOADER_COMPRESS_ZSTD=y" .config
+          grep -q "^CONFIG_NTFS3_FS=y" .config
+
+      - name: Compile kernel & modules
+        working-directory: kernel-src
+        run: |
+          make ARCH=x86_64 -j$(nproc) bzImage modules
+
+      - name: Package kernel and modules.sfs
+        working-directory: kernel-src
+        run: |
+          KREL=$(make -s ARCH=x86_64 kernelrelease)
+          echo "Built kernel release: $KREL"
+          mkdir -p ../out ../modstage
+          cp arch/x86/boot/bzImage ../out/kernel
+          echo "$KREL" > ../out/kernel_version.txt
+
+          make ARCH=x86_64 INSTALL_MOD_PATH=../modstage INSTALL_MOD_STRIP=1 modules_install
+          rm -f ../modstage/lib/modules/$KREL/build ../modstage/lib/modules/$KREL/source
+          depmod -b ../modstage "$KREL"
+
+          echo "=== VERIFYING rtw89_8852bte.ko & 10EC:B520 ==="
+          find ../modstage/lib/modules/$KREL -name "*rtw89*"
+          grep -i "10ECd0000B520" ../modstage/lib/modules/$KREL/modules.alias
+
+          mksquashfs ../modstage/lib/modules ../out/modules.sfs -comp zstd -no-xattrs -all-root
+          ls -lh ../out/
+
+      - name: Upload Nexus Kernel 6.12 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-kernel-6.12-wifi
+          path: |
+            out/kernel
+            out/modules.sfs
+            out/kernel_version.txt
+          retention-days: 14
