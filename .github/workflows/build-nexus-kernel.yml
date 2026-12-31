@@ -24,12 +24,86 @@ jobs:
           git clone --depth 1 --branch 6.12_android-x86 \
             https://github.com/android-generic/kernel-zenith.git kernel-src
 
-      - name: Configure kernel for HP Intel i3-N305 + Realtek 8852BE-VT (10EC:B520)
+      - name: Configure kernel for Android TV 16 + HP Intel i3-N305 + Realtek 8852BE-VT
         working-directory: kernel-src
         run: |
           make ARCH=x86_64 android-x86_64_defconfig
 
-          # Realtek 8852BE-VT Wi-Fi 6 (PCI 10EC:B520) + full rtw89 family
+          # 1. CRITICAL Android 16 (LineageOS 23.2) core requirements (matched from working 6.1.112)
+          ./scripts/config --enable CONFIG_DEVTMPFS
+          ./scripts/config --enable CONFIG_DEVTMPFS_MOUNT
+          ./scripts/config --enable CONFIG_BPF
+          ./scripts/config --enable CONFIG_BPF_SYSCALL
+          ./scripts/config --enable CONFIG_BPF_JIT
+          ./scripts/config --enable CONFIG_BPF_JIT_ALWAYS_ON
+          ./scripts/config --enable CONFIG_BPF_JIT_DEFAULT_ON
+          ./scripts/config --enable CONFIG_BPF_EVENTS
+          ./scripts/config --enable CONFIG_CGROUP_BPF
+          ./scripts/config --enable CONFIG_CGROUP_WRITEBACK
+          ./scripts/config --enable CONFIG_CGROUP_NET_PRIO
+          ./scripts/config --enable CONFIG_USERFAULTFD
+          ./scripts/config --enable CONFIG_ANDROID_BINDER_IPC
+          ./scripts/config --enable CONFIG_ANDROID_BINDERFS
+          ./scripts/config --enable CONFIG_MEMFD_CREATE
+          ./scripts/config --enable CONFIG_ASHMEM
+          ./scripts/config --enable CONFIG_PSI
+          ./scripts/config --enable CONFIG_MEMCG
+
+          # 2. Android 16 netd / netfilter / tc / BPF built-in
+          ./scripts/config --enable CONFIG_NET_CLS_BASIC
+          ./scripts/config --enable CONFIG_NET_CLS_FW
+          ./scripts/config --enable CONFIG_NET_CLS_U32
+          ./scripts/config --enable CONFIG_NET_CLS_FLOW
+          ./scripts/config --enable CONFIG_NET_CLS_BPF
+          ./scripts/config --enable CONFIG_NET_CLS_MATCHALL
+          ./scripts/config --enable CONFIG_NET_ACT_POLICE
+          ./scripts/config --enable CONFIG_NET_ACT_GACT
+          ./scripts/config --enable CONFIG_NET_ACT_MIRRED
+          ./scripts/config --enable CONFIG_NET_ACT_SKBEDIT
+          ./scripts/config --enable CONFIG_NET_ACT_BPF
+          ./scripts/config --enable CONFIG_NETFILTER_XT_TARGET_CT
+          ./scripts/config --enable CONFIG_NETFILTER_XT_TARGET_DSCP
+          ./scripts/config --enable CONFIG_NETFILTER_XT_TARGET_TEE
+          ./scripts/config --enable CONFIG_NETFILTER_XT_MATCH_DSCP
+          ./scripts/config --enable CONFIG_NETFILTER_XT_MATCH_ESP
+          ./scripts/config --enable CONFIG_NETFILTER_XT_MATCH_MULTIPORT
+          ./scripts/config --enable CONFIG_NETFILTER_XT_MATCH_OWNER
+          ./scripts/config --enable CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG
+          ./scripts/config --enable CONFIG_NF_DUP_IPV4
+          ./scripts/config --enable CONFIG_NF_DUP_IPV6
+          ./scripts/config --enable CONFIG_IP6_NF_MATCH_RPFILTER
+
+          # 3. Android 16 filesystems, ZRAM/ZSWAP & compressed firmware loader
+          ./scripts/config --enable CONFIG_FW_LOADER_PAGED_BUF
+          ./scripts/config --enable CONFIG_FW_LOADER_SYSFS
+          ./scripts/config --enable CONFIG_FW_LOADER_USER_HELPER
+          ./scripts/config --enable CONFIG_FW_LOADER_COMPRESS
+          ./scripts/config --enable CONFIG_FW_LOADER_COMPRESS_ZSTD
+          ./scripts/config --enable CONFIG_FW_LOADER_COMPRESS_XZ
+          ./scripts/config --enable CONFIG_NTFS3_FS
+          ./scripts/config --enable CONFIG_NTFS3_LZX_XPRESS
+          ./scripts/config --enable CONFIG_NTFS3_FS_POSIX_ACL
+          ./scripts/config --enable CONFIG_NLS_UTF8
+          ./scripts/config --enable CONFIG_EXFAT_FS
+          ./scripts/config --enable CONFIG_FUSE_FS
+          ./scripts/config --enable CONFIG_F2FS_FS
+          ./scripts/config --enable CONFIG_F2FS_FS_COMPRESSION
+          ./scripts/config --enable CONFIG_F2FS_FS_LZ4
+          ./scripts/config --enable CONFIG_F2FS_FS_ZSTD
+          ./scripts/config --enable CONFIG_OVERLAY_FS
+          ./scripts/config --enable CONFIG_EROFS_FS
+          ./scripts/config --enable CONFIG_EROFS_FS_XATTR
+          ./scripts/config --enable CONFIG_EROFS_FS_SECURITY
+          ./scripts/config --enable CONFIG_EROFS_FS_ZIP
+          ./scripts/config --enable CONFIG_INCREMENTAL_FS
+          ./scripts/config --enable CONFIG_SQUASHFS_XZ
+          ./scripts/config --enable CONFIG_SQUASHFS_ZSTD
+          ./scripts/config --enable CONFIG_SQUASHFS_LZ4
+          ./scripts/config --enable CONFIG_ZRAM
+          ./scripts/config --enable CONFIG_ZSWAP
+          ./scripts/config --enable CONFIG_CRYPTO_ZSTD
+
+          # 4. Realtek 8852BE-VT Wi-Fi 6 (PCI 10EC:B520) + Bluetooth + Intel Alder Lake-N Audio
           ./scripts/config --module CONFIG_RTW89
           ./scripts/config --module CONFIG_RTW89_CORE
           ./scripts/config --module CONFIG_RTW89_PCI
@@ -37,35 +111,27 @@ jobs:
           ./scripts/config --module CONFIG_RTW89_8852BT
           ./scripts/config --module CONFIG_RTW89_8852BTE
           ./scripts/config --module CONFIG_RTW89_8852BE
-          ./scripts/config --module CONFIG_RTW89_8852CE
-
-          # ZSTD/XZ compressed firmware loader (system/vendor/firmware/*.bin.zst)
-          ./scripts/config --enable CONFIG_FW_LOADER_COMPRESS
-          ./scripts/config --enable CONFIG_FW_LOADER_COMPRESS_ZSTD
-          ./scripts/config --enable CONFIG_FW_LOADER_COMPRESS_XZ
-
-          # Built-in filesystems for dual-boot on Windows 11 NTFS / exFAT + SquashFS
-          ./scripts/config --enable CONFIG_NTFS3_FS
-          ./scripts/config --enable CONFIG_NTFS3_LZX_XPRESS
-          ./scripts/config --enable CONFIG_NLS_UTF8
-          ./scripts/config --enable CONFIG_EXFAT_FS
-          ./scripts/config --enable CONFIG_FUSE_FS
-          ./scripts/config --enable CONFIG_SQUASHFS_XZ
-          ./scripts/config --enable CONFIG_SQUASHFS_ZSTD
-          ./scripts/config --enable CONFIG_SQUASHFS_LZ4
-
-          # Android 16 (LineageOS 23.2) requirements + Bluetooth Realtek
-          ./scripts/config --enable CONFIG_ANDROID_BINDER_IPC
-          ./scripts/config --enable CONFIG_ANDROID_BINDERFS
-          ./scripts/config --enable CONFIG_MEMFD_CREATE
           ./scripts/config --enable CONFIG_BT_HCIBTUSB_RTL
+          ./scripts/config --enable CONFIG_SND_SOC_SOF_TOPLEVEL
+          ./scripts/config --enable CONFIG_SND_SOC_SOF_INTEL_TOPLEVEL
+          ./scripts/config --enable CONFIG_SND_SOC_SOF_HDA_LINK
+          ./scripts/config --enable CONFIG_SND_SOC_SOF_HDA_AUDIO_CODEC
+
+          # 5. Disable huge non-Intel GPU drivers (AMD/NVIDIA/VM) to cut compile time from 38m -> ~10m!
+          ./scripts/config --disable CONFIG_DRM_AMDGPU
+          ./scripts/config --disable CONFIG_DRM_RADEON
+          ./scripts/config --disable CONFIG_DRM_NOUVEAU
+          ./scripts/config --disable CONFIG_DRM_VMWGFX
+          ./scripts/config --disable CONFIG_DRM_QXL
           ./scripts/config --disable CONFIG_MODULE_SIG
           ./scripts/config --disable CONFIG_DEBUG_INFO
 
           make ARCH=x86_64 olddefconfig
 
           echo "=== VERIFYING REQUIRED CONFIGS ==="
-          grep -E "^CONFIG_(RTW89|FW_LOADER_COMPRESS|NTFS3_FS|NLS_UTF8|ANDROID_BINDER|DRM_I915)" .config
+          grep -E "^CONFIG_(DEVTMPFS|BPF_JIT|RTW89_8852BTE|FW_LOADER_COMPRESS_ZSTD|NTFS3_FS|ANDROID_BINDERFS|OVERLAY_FS|EROFS_FS|DRM_I915)" .config
+          grep -q "^CONFIG_DEVTMPFS=y" .config
+          grep -q "^CONFIG_BPF_JIT=y" .config
           grep -q "^CONFIG_RTW89_8852BTE=m" .config
           grep -q "^CONFIG_FW_LOADER_COMPRESS_ZSTD=y" .config
           grep -q "^CONFIG_NTFS3_FS=y" .config
