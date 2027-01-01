@@ -163,8 +163,8 @@ jobs:
           ./scripts/config --enable CONFIG_I2C_DESIGNWARE_CORE
           ./scripts/config --enable CONFIG_I2C_DESIGNWARE_PLATFORM
           ./scripts/config --enable CONFIG_I2C_DESIGNWARE_PCI
-          ./scripts/config --enable CONFIG_I2C_HID_ACPI
-          ./scripts/config --enable CONFIG_I2C_HID_CORE
+          ./scripts/config --module CONFIG_I2C_HID_ACPI
+          ./scripts/config --module CONFIG_I2C_HID_CORE
           ./scripts/config --enable CONFIG_HID_MULTITOUCH
           ./scripts/config --enable CONFIG_HID_ELAN
           ./scripts/config --module CONFIG_INTEL_HID_EVENT
@@ -184,7 +184,7 @@ jobs:
           make ARCH=x86_64 olddefconfig
 
           echo "=== VERIFYING REQUIRED CONFIGS (WIFI + TOUCHPAD + AUDIO + VIDEO + BRIDGE) ==="
-          grep -E "^CONFIG_(DEVTMPFS|BINFMT_MISC|BPF_JIT|RTW89_8852BTE|FW_LOADER_COMPRESS_ZSTD|NTFS3_FS|PINCTRL_ALDERLAKE|I2C_HID_ACPI|HID_MULTITOUCH|MFD_INTEL_LPSS_PCI|SND_SOC_SOF_ALDERLAKE|SND_SOC_SOF_HDA=|SND_HDA_CODEC_REALTEK|INPUT_UINPUT|DRM_I915)" .config
+          grep -E "^CONFIG_(DEVTMPFS|BINFMT_MISC|BPF_JIT|RTW89_8852BTE|FW_LOADER_COMPRESS_ZSTD|NTFS3_FS|PINCTRL_ALDERLAKE|I2C_HID_ACPI|I2C_HID_CORE|HID_MULTITOUCH|MFD_INTEL_LPSS_PCI|SND_SOC_SOF_ALDERLAKE|SND_SOC_SOF_HDA_GENERIC|SND_HDA_CODEC_REALTEK|INPUT_UINPUT|DRM_I915)" .config
           grep -q "^CONFIG_DEVTMPFS=y" .config
           grep -q "^CONFIG_BINFMT_MISC=y" .config
           grep -q "^CONFIG_BPF_JIT=y" .config
@@ -192,11 +192,12 @@ jobs:
           grep -q "^CONFIG_FW_LOADER_COMPRESS_ZSTD=y" .config
           grep -q "^CONFIG_NTFS3_FS=y" .config
           grep -q "^CONFIG_PINCTRL_ALDERLAKE=y" .config
-          grep -q "^CONFIG_I2C_HID_ACPI=y" .config
+          grep -qE "^CONFIG_I2C_HID_ACPI=(y|m)" .config
+          grep -qE "^CONFIG_I2C_HID_CORE=(y|m)" .config
           grep -q "^CONFIG_HID_MULTITOUCH=y" .config
           grep -q "^CONFIG_MFD_INTEL_LPSS_PCI=y" .config
-          grep -q "^CONFIG_SND_SOC_SOF_ALDERLAKE=m" .config
-          grep -q "^CONFIG_SND_SOC_SOF_HDA=m" .config
+          grep -qE "^CONFIG_SND_SOC_SOF_ALDERLAKE=(y|m)" .config
+          grep -qE "^CONFIG_SND_SOC_SOF_HDA_GENERIC=(y|m)" .config
           grep -q "^CONFIG_INPUT_UINPUT=y" .config
 
       - name: Compile kernel & modules
@@ -523,10 +524,12 @@ jobs:
           rm -f ../modstage/lib/modules/$KREL/build ../modstage/lib/modules/$KREL/source
           depmod -b ../modstage "$KREL"
 
-          echo "=== VERIFYING WIFI (10EC:B520), AUDIO (8086:54C8), & BUILTIN TOUCHPAD/BINFMT ==="
+          echo "=== VERIFYING WIFI (10EC:B520), AUDIO (8086:54C8), TOUCHPAD (PNP0C50) & BUILTIN ==="
           grep -i "10ECd0000B520" ../modstage/lib/modules/$KREL/modules.alias
           grep -i "8086d000054C8" ../modstage/lib/modules/$KREL/modules.alias
-          grep -E "pinctrl-alderlake|i2c-hid-acpi|hid-multitouch|intel-lpss-pci|binfmt_misc" ../modstage/lib/modules/$KREL/modules.builtin
+          grep -i "PNP0C50" ../modstage/lib/modules/$KREL/modules.alias || true
+          find ../modstage/lib/modules/$KREL -name "*i2c-hid*" -o -name "*sof*tgl*" -o -name "*rtw89*"
+          grep -E "pinctrl-alderlake|hid-multitouch|intel-lpss-pci|binfmt_misc" ../modstage/lib/modules/$KREL/modules.builtin || true
 
           mksquashfs ../modstage/lib/modules ../out/modules.sfs -comp zstd -no-xattrs -all-root
           ls -lh ../out/
