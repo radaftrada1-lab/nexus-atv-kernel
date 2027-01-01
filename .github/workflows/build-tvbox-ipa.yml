@@ -1,4 +1,4 @@
-name: Build TV Box Pro Remote IPA (iOS)
+name: Build TV Box Pro Remote IPA (Auto-Discovery iOS)
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Create iOS SwiftUI + WKWebView project
+      - name: Create iOS SwiftUI + Auto-Discovery project
         run: |
           mkdir -p Sources Resources/Assets.xcassets/AppIcon.appiconset
 
@@ -31,8 +31,8 @@ jobs:
                 path: Resources/Info.plist
                 properties:
                   CFBundleDisplayName: TV Box Pro
-                  CFBundleShortVersionString: "1.0.0"
-                  CFBundleVersion: "1"
+                  CFBundleShortVersionString: "2.0.0"
+                  CFBundleVersion: "2"
                   UILaunchScreen: {}
                   UIRequiresFullScreen: true
                   UIStatusBarStyle: UIStatusBarStyleLightContent
@@ -44,7 +44,7 @@ jobs:
                   NSAppTransportSecurity:
                     NSAllowsArbitraryLoads: true
                     NSAllowsLocalNetworking: true
-                  NSLocalNetworkUsageDescription: "TV Box Pro necesita acceso a tu red Wi-Fi local para controlar tu TV Box y Android TV."
+                  NSLocalNetworkUsageDescription: "TV Box Pro necesita acceso a tu red Wi-Fi local para rastrear y conectarse automaticamente a tu Android TV o TV Box."
                   NSMicrophoneUsageDescription: "TV Box Pro usa el microfono para dictado por voz hacia tu televisor."
                   NSSpeechRecognitionUsageDescription: "TV Box Pro usa reconocimiento de voz para escribir en tu televisor."
               settings:
@@ -88,126 +88,540 @@ jobs:
           cat <<'EOF' > Sources/ContentView.swift
           import SwiftUI
           import WebKit
+          import Darwin
+
+          struct DiscoveredTV: Identifiable, Hashable, Sendable {
+              var id: String { url }
+              let name: String
+              let ip: String
+              let url: String
+              let platform: String
+          }
+
+          private struct TVPingResponse: Decodable {
+              let app: String?
+              let name: String?
+              let platform: String?
+          }
+
+          @MainActor
+          final class TVDiscoveryManager: ObservableObject {
+              @Published var isScanning = false
+              @Published var progress: Double = 0
+              @Published var statusText = "Rastreando Android TV en tu Wi-Fi..."
+              @Published var devices: [DiscoveredTV] = []
+              @Published var detectedSubnet: String? = nil
+
+              private var activeScanID = UUID()
+
+              static func extractHost(from urlString: String) -> String? {
+                  guard let url = URL(string: urlString), let host = url.host, !host.isEmpty else {
+                      return nil
+                  }
+                  return host
+              }
+
+              static func getLocalWiFiIPv4() -> String? {
+                  var ifaddr: UnsafeMutablePointer<ifaddrs>?
+                  guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
+                  defer { freeifaddrs(ifaddr) }
+
+                  var preferredIP: String?
+                  var fallbackIP: String?
+
+                  var ptr = firstAddr
+                  while true {
+                      let interface = ptr.pointee
+                      let flags = Int32(interface.ifa_flags)
+                      let isUp = (flags & IFF_UP) != 0
+                      let isLoopback = (flags & IFF_LOOPBACK) != 0
+
+                      if isUp && !isLoopback,
+                         let addr = interface.ifa_addr,
+                         let ifaName = interface.ifa_name,
+                         addr.pointee.sa_family == UInt8(AF_INET) {
+                          let name = String(cString: ifaName)
+                          var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                          if getnameinfo(addr, socklen_t(addr.pointee.sa_len),
+                                         &hostname, socklen_t(hostname.count),
+                                         nil, 0, NI_NUMERICHOST) == 0 {
+                              let ip = String(cString: hostname)
+                              if name == "en0" {
+                                  preferredIP = ip
+                                  break
+                              } else if (name.hasPrefix("en") || name.hasPrefix("bridge")) &&
+                                        (ip.hasPrefix("192.168.") || ip.hasPrefix("10.") || ip.hasPrefix("172.")) {
+                                  fallbackIP = ip
+                              }
+                          }
+                      }
+                      if let next = interface.ifa_next {
+                          ptr = next
+                      } else {
+                          break
+                      }
+                  }
+                  return preferredIP ?? fallbackIP
+              }
+
+              private static func makeScanSession(timeout: TimeInterval) -> URLSession {
+                  let cfg = URLSessionConfiguration.ephemeral
+                  cfg.timeoutIntervalForRequest = timeout
+                  cfg.timeoutIntervalForResource = timeout + 0.25
+                  cfg.waitsForConnectivity = false
+                  cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+                  cfg.urlCache = nil
+                  cfg.httpMaximumConnectionsPerHost = 1
+                  return URLSession(configuration: cfg)
+              }
+
+              private nonisolated static func probeHost(ip: String, session: URLSession, timeout: TimeInterval) async -> DiscoveredTV? {
+                  guard let url = URL(string: "http://\(ip):8080/ping") else { return nil }
+                  var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+                  req.timeoutInterval = timeout
+                  req.httpMethod = "GET"
+
+                  do {
+                      let (data, response) = try await session.data(for: req)
+                      guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                          return nil
+                      }
+                      if let ping = try? JSONDecoder().decode(TVPingResponse.self, from: data),
+                         ping.app == "TVBoxProRemote" {
+                          let label = (ping.name?.isEmpty == false) ? ping.name! : "Android TV"
+                          return DiscoveredTV(
+                              name: label,
+                              ip: ip,
+                              url: "http://\(ip):8080",
+                              platform: ping.platform ?? "android"
+                          )
+                      }
+                      if let body = String(data: data, encoding: .utf8),
+                         body.contains("TV Box Pro Remote") {
+                          let label = body.contains("Laptop ATV") ? "Laptop Android TV 16" : "TV Box Android"
+                          return DiscoveredTV(
+                              name: label,
+                              ip: ip,
+                              url: "http://\(ip):8080",
+                              platform: "tvbox"
+                          )
+                      }
+                  } catch {
+                      return nil
+                  }
+                  return nil
+              }
+
+              func quickCheck(urlString: String) async -> DiscoveredTV? {
+                  guard let ip = Self.extractHost(from: urlString) else { return nil }
+                  let session = Self.makeScanSession(timeout: 0.9)
+                  defer { session.invalidateAndCancel() }
+                  return await Self.probeHost(ip: ip, session: session, timeout: 0.9)
+              }
+
+              func scanNetwork(preferredIPs: [String] = [], allowRetryAfterPermission: Bool = true) async -> [DiscoveredTV] {
+                  let scanID = UUID()
+                  activeScanID = scanID
+                  isScanning = true
+                  progress = 0.02
+                  devices = []
+
+                  let startTime = Date()
+                  let myIP = Self.getLocalWiFiIPv4()
+                  var candidates: [String] = []
+                  var seen = Set<String>()
+
+                  func addIP(_ ip: String) {
+                      if !ip.isEmpty && ip != myIP && !seen.contains(ip) {
+                          seen.insert(ip)
+                          candidates.append(ip)
+                      }
+                  }
+
+                  for ip in preferredIPs { addIP(ip) }
+                  addIP("192.168.18.42")
+
+                  if let local = myIP {
+                      let parts = local.split(separator: ".")
+                      if parts.count == 4 {
+                          let prefix = "\(parts[0]).\(parts[1]).\(parts[2])."
+                          detectedSubnet = "\(prefix)0/24"
+                          statusText = "Escaneando red \(prefix)x ..."
+                          for host in 1...254 {
+                              addIP("\(prefix)\(host)")
+                          }
+                      }
+                  } else {
+                      detectedSubnet = nil
+                      statusText = "Escaneando redes locales..."
+                      for prefix in ["192.168.18.", "192.168.1.", "192.168.0."] {
+                          for host in 1...254 {
+                              addIP("\(prefix)\(host)")
+                          }
+                      }
+                  }
+
+                  let total = max(candidates.count, 1)
+                  let session = Self.makeScanSession(timeout: 0.85)
+                  defer { session.invalidateAndCancel() }
+
+                  let maxConcurrent = 48
+                  var nextIndex = 0
+                  var completed = 0
+
+                  await withTaskGroup(of: DiscoveredTV?.self) { group in
+                      while nextIndex < min(maxConcurrent, candidates.count) {
+                          let ip = candidates[nextIndex]
+                          nextIndex += 1
+                          group.addTask {
+                              await Self.probeHost(ip: ip, session: session, timeout: 0.85)
+                          }
+                      }
+
+                      while let result = await group.next() {
+                          if activeScanID != scanID {
+                              group.cancelAll()
+                              return
+                          }
+                          completed += 1
+                          progress = min(1.0, Double(completed) / Double(total))
+
+                          if let found = result, !devices.contains(where: { $0.ip == found.ip }) {
+                              devices.append(found)
+                              statusText = "Encontrado: \(found.name) (\(found.ip))"
+                          }
+
+                          if nextIndex < candidates.count {
+                              let ip = candidates[nextIndex]
+                              nextIndex += 1
+                              group.addTask {
+                                  await Self.probeHost(ip: ip, session: session, timeout: 0.85)
+                              }
+                          }
+                      }
+                  }
+
+                  if activeScanID != scanID { return devices }
+
+                  let elapsed = Date().timeIntervalSince(startTime)
+                  if devices.isEmpty && allowRetryAfterPermission && elapsed < 0.55 {
+                      statusText = "Esperando permiso de red local..."
+                      try? await Task.sleep(nanoseconds: 1_400_000_000)
+                      if activeScanID == scanID {
+                          return await scanNetwork(preferredIPs: preferredIPs, allowRetryAfterPermission: false)
+                      }
+                  }
+
+                  isScanning = false
+                  progress = 1.0
+                  if devices.isEmpty {
+                      statusText = "No se encontro ningun Android TV en tu Wi-Fi"
+                  } else {
+                      statusText = "\(devices.count) dispositivo(s) encontrado(s)"
+                  }
+                  return devices
+              }
+          }
 
           struct ContentView: View {
-              @AppStorage("tvbox_url") private var savedUrl: String = "http://192.168.18.42:8080"
-              @State private var showSettings = false
+              @AppStorage("tvbox_url") private var savedUrl: String = ""
+              @AppStorage("tvbox_name") private var savedName: String = "Android TV"
+              @Environment(\.scenePhase) private var scenePhase
+
+              @StateObject private var scanner = TVDiscoveryManager()
+              @State private var activeUrl: String = ""
+              @State private var showScannerSheet = false
               @State private var draftUrl = ""
               @State private var reloadToken = UUID()
-              @State private var isLoading = true
+              @State private var isLoading = false
               @State private var loadFailed = false
+              @State private var isBootstrapping = true
+              @State private var hasAutoRetriedAfterFail = false
 
               var body: some View {
                   ZStack(alignment: .topTrailing) {
                       Color(red: 0.024, green: 0.027, blue: 0.039)
                           .ignoresSafeArea()
 
-                      RemoteWebView(
-                          urlString: savedUrl,
-                          reloadToken: reloadToken,
-                          isLoading: $isLoading,
-                          loadFailed: $loadFailed
-                      )
-                      .ignoresSafeArea(edges: .bottom)
+                      if !activeUrl.isEmpty {
+                          RemoteWebView(
+                              urlString: activeUrl,
+                              reloadToken: reloadToken,
+                              isLoading: $isLoading,
+                              loadFailed: $loadFailed
+                          )
+                          .ignoresSafeArea(edges: .bottom)
+                      }
 
-                      if loadFailed {
-                          VStack(spacing: 16) {
-                              Image(systemName: "tv.slash")
-                                  .font(.system(size: 48))
-                                  .foregroundColor(.blue)
-                              Text("No se pudo conectar a tu TV")
-                                  .font(.headline)
+                      if isBootstrapping || (scanner.isScanning && !showScannerSheet) || activeUrl.isEmpty || loadFailed {
+                          VStack(spacing: 18) {
+                              ZStack {
+                                  Circle()
+                                      .fill(Color.blue.opacity(0.16))
+                                      .frame(width: 84, height: 84)
+                                  Image(systemName: (isBootstrapping || scanner.isScanning) ? "dot.radiowaves.left.and.right" : "tv.slash")
+                                      .font(.system(size: 36, weight: .semibold))
+                                      .foregroundColor(.blue)
+                              }
+
+                              Text((isBootstrapping || scanner.isScanning) ? "Buscando tu Android TV..." : "No se encontro tu Android TV")
+                                  .font(.title3.weight(.bold))
                                   .foregroundColor(.white)
-                              Text(savedUrl)
-                                  .font(.footnote.monospaced())
-                                  .foregroundColor(.gray)
-                              HStack(spacing: 12) {
-                                  Button("Reintentar") {
-                                      loadFailed = false
-                                      reloadToken = UUID()
-                                  }
-                                  .buttonStyle(.borderedProminent)
+                                  .multilineTextAlignment(.center)
 
-                                  Button("Cambiar IP") {
-                                      draftUrl = savedUrl
-                                      showSettings = true
+                              Text(scanner.isScanning ? scanner.statusText : (activeUrl.isEmpty ? "Asegurate de estar en el mismo Wi-Fi que tu Laptop Android TV o TV Box." : "Sin respuesta en \(activeUrl)"))
+                                  .font(.footnote)
+                                  .foregroundColor(.gray)
+                                  .multilineTextAlignment(.center)
+                                  .padding(.horizontal, 8)
+
+                              if scanner.isScanning || isBootstrapping {
+                                  ProgressView(value: scanner.isScanning ? scanner.progress : 0.15)
+                                      .progressViewStyle(.linear)
+                                      .tint(.blue)
+                                      .frame(maxWidth: 230)
+                              }
+
+                              if !scanner.devices.isEmpty {
+                                  VStack(spacing: 8) {
+                                      ForEach(scanner.devices) { tv in
+                                          Button {
+                                              connect(to: tv)
+                                          } label: {
+                                              HStack {
+                                                  Image(systemName: tv.platform == "android-x86" ? "laptopcomputer" : "appletv.fill")
+                                                      .foregroundColor(.blue)
+                                                  VStack(alignment: .leading, spacing: 2) {
+                                                      Text(tv.name)
+                                                          .font(.subheadline.weight(.semibold))
+                                                          .foregroundColor(.white)
+                                                      Text(tv.ip)
+                                                          .font(.caption.monospaced())
+                                                          .foregroundColor(.gray)
+                                                  }
+                                                  Spacer()
+                                                  Text("Conectar")
+                                                      .font(.caption.weight(.bold))
+                                                      .foregroundColor(.white)
+                                                      .padding(.horizontal, 10)
+                                                      .padding(.vertical, 5)
+                                                      .background(Color.blue, in: Capsule())
+                                              }
+                                              .padding(12)
+                                              .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                                          }
+                                      }
                                   }
-                                  .buttonStyle(.bordered)
+                                  .padding(.top, 4)
+                              }
+
+                              if !scanner.isScanning && !isBootstrapping {
+                                  HStack(spacing: 12) {
+                                      Button {
+                                          Task { await autoDiscoverAndConnect(forceFullScan: true) }
+                                      } label: {
+                                          Label("Rastrear Wi-Fi", systemImage: "dot.radiowaves.left.and.right")
+                                              .font(.subheadline.weight(.semibold))
+                                      }
+                                      .buttonStyle(.borderedProminent)
+
+                                      Button("IP Manual") {
+                                          draftUrl = activeUrl.isEmpty ? savedUrl : activeUrl
+                                          showScannerSheet = true
+                                      }
+                                      .buttonStyle(.bordered)
+                                  }
                               }
                           }
-                          .padding(28)
-                          .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+                          .padding(26)
+                          .frame(maxWidth: 340)
+                          .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28))
+                          .overlay(
+                              RoundedRectangle(cornerRadius: 28)
+                                  .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                          )
                           .frame(maxWidth: .infinity, maxHeight: .infinity)
+                          .background(Color(red: 0.024, green: 0.027, blue: 0.039).opacity(0.92).ignoresSafeArea())
                       }
 
                       HStack(spacing: 8) {
                           Button {
-                              loadFailed = false
-                              reloadToken = UUID()
+                              if loadFailed || activeUrl.isEmpty {
+                                  Task { await autoDiscoverAndConnect(forceFullScan: true) }
+                              } else {
+                                  loadFailed = false
+                                  reloadToken = UUID()
+                              }
                           } label: {
                               Image(systemName: "arrow.clockwise")
                                   .font(.system(size: 13, weight: .semibold))
-                                  .foregroundColor(.white.opacity(0.75))
+                                  .foregroundColor(.white.opacity(0.8))
                                   .padding(8)
-                                  .background(Color.black.opacity(0.45), in: Circle())
+                                  .background(Color.black.opacity(0.5), in: Circle())
                           }
 
                           Button {
-                              draftUrl = savedUrl
-                              showSettings = true
+                              draftUrl = activeUrl.isEmpty ? savedUrl : activeUrl
+                              showScannerSheet = true
+                              Task {
+                                  let preferred = [TVDiscoveryManager.extractHost(from: savedUrl)].compactMap { $0 }
+                                  _ = await scanner.scanNetwork(preferredIPs: preferred)
+                              }
                           } label: {
-                              Image(systemName: "network")
+                              Image(systemName: "dot.radiowaves.left.and.right")
                                   .font(.system(size: 13, weight: .semibold))
-                                  .foregroundColor(.white.opacity(0.75))
+                                  .foregroundColor(.blue)
                                   .padding(8)
-                                  .background(Color.black.opacity(0.45), in: Circle())
+                                  .background(Color.black.opacity(0.5), in: Circle())
                           }
                       }
                       .padding(.top, 6)
                       .padding(.trailing, 14)
                   }
-                  .sheet(isPresented: $showSettings) {
+                  .task {
+                      await autoDiscoverAndConnect(forceFullScan: false)
+                  }
+                  .onChange(of: loadFailed) { failed in
+                      if failed && !hasAutoRetriedAfterFail && !scanner.isScanning {
+                          hasAutoRetriedAfterFail = true
+                          Task { await autoDiscoverAndConnect(forceFullScan: true) }
+                      }
+                  }
+                  .onChange(of: scenePhase) { newPhase in
+                      if newPhase == .active && (loadFailed || activeUrl.isEmpty) && !scanner.isScanning {
+                          Task { await autoDiscoverAndConnect(forceFullScan: false) }
+                      }
+                  }
+                  .sheet(isPresented: $showScannerSheet) {
                       NavigationView {
                           Form {
-                              Section(header: Text("Direccion del Control Web"), footer: Text("Asegurate de estar en el mismo Wi-Fi que tu TV Box o Laptop Android TV.")) {
+                              Section(
+                                  header: HStack {
+                                      Text("Android TV en tu Wi-Fi")
+                                      Spacer()
+                                      if scanner.isScanning {
+                                          ProgressView().scaleEffect(0.75)
+                                      }
+                                  },
+                                  footer: Text(scanner.statusText)
+                              ) {
+                                  if scanner.devices.isEmpty && !scanner.isScanning {
+                                      Text("Ningun dispositivo detectado aun.")
+                                          .foregroundColor(.secondary)
+                                  }
+                                  ForEach(scanner.devices) { tv in
+                                      Button {
+                                          connect(to: tv)
+                                          showScannerSheet = false
+                                      } label: {
+                                          HStack {
+                                              Image(systemName: tv.platform == "android-x86" ? "laptopcomputer" : "appletv.fill")
+                                                  .foregroundColor(.blue)
+                                              VStack(alignment: .leading, spacing: 2) {
+                                                  Text(tv.name)
+                                                      .foregroundColor(.primary)
+                                                      .fontWeight(.semibold)
+                                                  Text(tv.url)
+                                                      .font(.caption.monospaced())
+                                                      .foregroundColor(.secondary)
+                                              }
+                                              Spacer()
+                                              if tv.url == activeUrl {
+                                                  Image(systemName: "checkmark.circle.fill")
+                                                      .foregroundColor(.green)
+                                              }
+                                          }
+                                      }
+                                  }
+
+                                  Button {
+                                      Task {
+                                          let preferred = [TVDiscoveryManager.extractHost(from: savedUrl)].compactMap { $0 }
+                                          _ = await scanner.scanNetwork(preferredIPs: preferred)
+                                      }
+                                  } label: {
+                                      Label(scanner.isScanning ? "Escaneando..." : "Volver a rastrear Wi-Fi",
+                                            systemImage: "dot.radiowaves.left.and.right")
+                                  }
+                                  .disabled(scanner.isScanning)
+                              }
+
+                              Section(header: Text("Conexion Manual (Opcional)"),
+                                      footer: Text("Normalmente no necesitas escribir la IP: la app rastrea tu Wi-Fi automaticamente.")) {
                                   TextField("http://192.168.18.42:8080", text: $draftUrl)
                                       .keyboardType(.URL)
                                       .autocapitalization(.none)
                                       .disableAutocorrection(true)
-                              }
 
-                              Section(header: Text("Accesos rapidos")) {
-                                  Button("TV Box Principal (192.168.18.42:8080)") {
-                                      draftUrl = "http://192.168.18.42:8080"
-                                  }
-                                  Button("TV Box VNC Directo (192.168.18.42:5800)") {
-                                      draftUrl = "http://192.168.18.42:5800/vnc.html?autoconnect=true&resize=scale"
-                                  }
-                              }
-                          }
-                          .navigationTitle("Conexion TV")
-                          .navigationBarTitleDisplayMode(.inline)
-                          .toolbar {
-                              ToolbarItem(placement: .cancellationAction) {
-                                  Button("Cancelar") { showSettings = false }
-                              }
-                              ToolbarItem(placement: .confirmationAction) {
-                                  Button("Guardar") {
+                                  Button("Conectar a esta IP") {
                                       var clean = draftUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                                       if !clean.isEmpty {
                                           if !clean.hasPrefix("http://") && !clean.hasPrefix("https://") {
                                               clean = "http://" + clean
                                           }
+                                          if !clean.contains(":8080") && !clean.contains(":5800") && clean.components(separatedBy: ":").count < 3 {
+                                              clean += ":8080"
+                                          }
                                           savedUrl = clean
+                                          activeUrl = clean
                                           loadFailed = false
+                                          isBootstrapping = false
+                                          hasAutoRetriedAfterFail = false
                                           reloadToken = UUID()
+                                          showScannerSheet = false
                                       }
-                                      showSettings = false
                                   }
                               }
                           }
+                          .navigationTitle("Dispositivos Android TV")
+                          .navigationBarTitleDisplayMode(.inline)
+                          .toolbar {
+                              ToolbarItem(placement: .cancellationAction) {
+                                  Button("Cerrar") { showScannerSheet = false }
+                              }
+                          }
                       }
+                      .navigationViewStyle(.stack)
                       .preferredColorScheme(.dark)
+                  }
+              }
+
+              private func connect(to tv: DiscoveredTV) {
+                  savedUrl = tv.url
+                  savedName = tv.name
+                  activeUrl = tv.url
+                  loadFailed = false
+                  isBootstrapping = false
+                  hasAutoRetriedAfterFail = false
+                  reloadToken = UUID()
+              }
+
+              private func autoDiscoverAndConnect(forceFullScan: Bool) async {
+                  isBootstrapping = true
+
+                  if !forceFullScan && !savedUrl.isEmpty {
+                      scanner.statusText = "Conectando a \(savedName)..."
+                      if let quick = await scanner.quickCheck(urlString: savedUrl) {
+                          connect(to: quick)
+                          return
+                      }
+                  }
+
+                  let preferred = [TVDiscoveryManager.extractHost(from: savedUrl)].compactMap { $0 }
+                  let found = await scanner.scanNetwork(preferredIPs: preferred)
+                  isBootstrapping = false
+
+                  if found.count == 1 {
+                      connect(to: found[0])
+                  } else if found.count > 1 {
+                      if let laptop = found.first(where: { $0.platform == "android-x86" }) {
+                          connect(to: laptop)
+                      } else {
+                          connect(to: found[0])
+                      }
+                      showScannerSheet = true
+                  } else {
+                      loadFailed = true
                   }
               }
           }
@@ -239,7 +653,8 @@ jobs:
                       context.coordinator.lastToken = reloadToken
                       context.coordinator.lastUrl = urlString
                       if let url = URL(string: urlString) {
-                          let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+                          var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+                          req.timeoutInterval = 6
                           webView.load(req)
                       }
                   }
@@ -257,6 +672,8 @@ jobs:
                       parent.isLoading = false; parent.loadFailed = false
                   }
                   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+                      let nsErr = error as NSError
+                      if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled { return }
                       parent.isLoading = false; parent.loadFailed = true
                   }
                   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -270,7 +687,6 @@ jobs:
         run: |
           swift - <<'SWIFT'
           import AppKit
-          let size = NSSize(width: 1024, height: 1024)
           let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024,
                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -285,21 +701,18 @@ jobs:
           ] as CFArray, locations: [0, 1])!
           ctx.drawLinearGradient(bg, start: CGPoint(x: 0, y: 1024), end: CGPoint(x: 1024, y: 0), options: [])
 
-          // Outer D-Pad ring
           ctx.setFillColor(CGColor(red: 0.14, green: 0.17, blue: 0.26, alpha: 1))
           ctx.fillEllipse(in: CGRect(x: 182, y: 182, width: 660, height: 660))
           ctx.setStrokeColor(CGColor(red: 0.58, green: 0.64, blue: 0.72, alpha: 0.55))
           ctx.setLineWidth(8)
           ctx.strokeEllipse(in: CGRect(x: 186, y: 186, width: 652, height: 652))
 
-          // Center OK button
           ctx.setFillColor(CGColor(red: 0.18, green: 0.45, blue: 0.94, alpha: 1))
           ctx.fillEllipse(in: CGRect(x: 372, y: 372, width: 280, height: 280))
           ctx.setStrokeColor(CGColor(red: 0.75, green: 0.86, blue: 1.0, alpha: 0.7))
           ctx.setLineWidth(6)
           ctx.strokeEllipse(in: CGRect(x: 374, y: 374, width: 276, height: 276))
 
-          // Chevrons
           ctx.setStrokeColor(CGColor(red: 0.92, green: 0.95, blue: 1.0, alpha: 0.92))
           ctx.setLineWidth(22)
           ctx.setLineCap(.round)
@@ -318,7 +731,6 @@ jobs:
               ctx.strokePath()
           }
 
-          // Center "TV" label
           let attrs: [NSAttributedString.Key: Any] = [
               .font: NSFont.systemFont(ofSize: 112, weight: .heavy),
               .foregroundColor: NSColor.white
@@ -356,6 +768,6 @@ jobs:
       - name: Upload TVBoxProRemote.ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TVBoxProRemote-iOS-IPA
+          name: TVBoxProRemote-iOS-AutoDiscovery-IPA
           path: TVBoxProRemote.ipa
           retention-days: 30
