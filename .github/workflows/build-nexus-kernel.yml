@@ -1,4 +1,4 @@
-name: Build Nexus ATV Kernel 6.12 (Realtek 8852BE-VT WiFi 6)
+name: Build Nexus ATV Kernel 6.12 (WiFi 6 + Touchpad + Audio + Remote)
 
 on:
   workflow_dispatch:
@@ -24,14 +24,16 @@ jobs:
           git clone --depth 1 --branch 6.12_android-x86 \
             https://github.com/android-generic/kernel-zenith.git kernel-src
 
-      - name: Configure kernel for Android TV 16 + HP Intel i3-N305 + Realtek 8852BE-VT
+      - name: Configure kernel for Android TV 16 + HP i3-N305 (Wi-Fi 6 + Touchpad + Audio + Video + ARM64 Bridge)
         working-directory: kernel-src
         run: |
           make ARCH=x86_64 android-x86_64_defconfig
 
-          # 1. CRITICAL Android 16 (LineageOS 23.2) core requirements (matched from working 6.1.112)
+          # 1. CRITICAL Android 16 (LineageOS 23.2) core + ARM64 NativeBridge + DMABUF video buffers
           ./scripts/config --enable CONFIG_DEVTMPFS
           ./scripts/config --enable CONFIG_DEVTMPFS_MOUNT
+          ./scripts/config --enable CONFIG_BINFMT_MISC
+          ./scripts/config --enable CONFIG_IA32_EMULATION
           ./scripts/config --enable CONFIG_BPF
           ./scripts/config --enable CONFIG_BPF_SYSCALL
           ./scripts/config --enable CONFIG_BPF_JIT
@@ -48,6 +50,11 @@ jobs:
           ./scripts/config --enable CONFIG_ASHMEM
           ./scripts/config --enable CONFIG_PSI
           ./scripts/config --enable CONFIG_MEMCG
+          ./scripts/config --enable CONFIG_DMABUF_SYSFS_STATS
+          ./scripts/config --enable CONFIG_DMABUF_HEAPS
+          ./scripts/config --enable CONFIG_DMABUF_HEAPS_SYSTEM
+          ./scripts/config --enable CONFIG_DMABUF_HEAPS_DEFERRED_FREE
+          ./scripts/config --enable CONFIG_DMABUF_HEAPS_PAGE_POOL
 
           # 2. Android 16 netd / netfilter / tc / BPF built-in
           ./scripts/config --enable CONFIG_NET_CLS_BASIC
@@ -103,7 +110,7 @@ jobs:
           ./scripts/config --enable CONFIG_ZSWAP
           ./scripts/config --enable CONFIG_CRYPTO_ZSTD
 
-          # 4. Realtek 8852BE-VT Wi-Fi 6 (PCI 10EC:B520) + Bluetooth + Intel Alder Lake-N Audio
+          # 4. Realtek 8852BE-VT Wi-Fi 6 (PCI 10EC:B520) + Bluetooth
           ./scripts/config --module CONFIG_RTW89
           ./scripts/config --module CONFIG_RTW89_CORE
           ./scripts/config --module CONFIG_RTW89_PCI
@@ -112,12 +119,60 @@ jobs:
           ./scripts/config --module CONFIG_RTW89_8852BTE
           ./scripts/config --module CONFIG_RTW89_8852BE
           ./scripts/config --enable CONFIG_BT_HCIBTUSB_RTL
+
+          # 5. COMPLETE Intel Alder Lake-N Audio (PCI 8086:54C8) + Realtek ALC236 + HDMI + SOF
+          ./scripts/config --module CONFIG_SND_ALOOP
+          ./scripts/config --module CONFIG_SND_HDA_INTEL
+          ./scripts/config --module CONFIG_SND_HDA_CODEC_REALTEK
+          ./scripts/config --module CONFIG_SND_HDA_CODEC_HDMI
+          ./scripts/config --module CONFIG_SND_HDA_GENERIC
           ./scripts/config --enable CONFIG_SND_SOC_SOF_TOPLEVEL
+          ./scripts/config --module CONFIG_SND_SOC_SOF_PCI
+          ./scripts/config --module CONFIG_SND_SOC_SOF_PCI_DEV
+          ./scripts/config --module CONFIG_SND_SOC_SOF_ACPI
+          ./scripts/config --module CONFIG_SND_SOC_SOF_ACPI_DEV
+          ./scripts/config --module CONFIG_SND_SOC_SOF
+          ./scripts/config --enable CONFIG_SND_SOC_SOF_PROBE_WORK_QUEUE
+          ./scripts/config --enable CONFIG_SND_SOC_SOF_IPC3
+          ./scripts/config --enable CONFIG_SND_SOC_SOF_INTEL_IPC4
           ./scripts/config --enable CONFIG_SND_SOC_SOF_INTEL_TOPLEVEL
+          ./scripts/config --module CONFIG_SND_SOC_SOF_INTEL_COMMON
+          ./scripts/config --module CONFIG_SND_SOC_SOF_INTEL_TGL
+          ./scripts/config --module CONFIG_SND_SOC_SOF_TIGERLAKE
+          ./scripts/config --module CONFIG_SND_SOC_SOF_ALDERLAKE
+          ./scripts/config --module CONFIG_SND_SOC_SOF_HDA_COMMON
           ./scripts/config --enable CONFIG_SND_SOC_SOF_HDA_LINK
           ./scripts/config --enable CONFIG_SND_SOC_SOF_HDA_AUDIO_CODEC
+          ./scripts/config --module CONFIG_SND_SOC_SOF_HDA_LINK_BASELINE
+          ./scripts/config --module CONFIG_SND_SOC_SOF_HDA
+          ./scripts/config --module CONFIG_SND_SOC_HDAC_HDA
+          ./scripts/config --module CONFIG_SND_SOC_HDA
+          ./scripts/config --module CONFIG_SND_SOC_INTEL_SKL_HDA_DSP_GENERIC_MACH
+          ./scripts/config --module CONFIG_SND_SOC_SOF_XTENSA
+          ./scripts/config --module CONFIG_SND_SOC_SOF_INTEL_SOUNDWIRE_LINK_BASELINE
 
-          # 5. Disable huge non-Intel GPU drivers (AMD/NVIDIA/VM) to cut compile time from 38m -> ~10m!
+          # 6. HP Laptop Touchpad (ELAN07BA I2C-HID + Intel Alder Lake-N INTC1057 GPIO + LPSS I2C) - BUILT-IN!
+          ./scripts/config --enable CONFIG_INPUT_UINPUT
+          ./scripts/config --enable CONFIG_PINCTRL_INTEL
+          ./scripts/config --enable CONFIG_PINCTRL_ALDERLAKE
+          ./scripts/config --enable CONFIG_PINCTRL_TIGERLAKE
+          ./scripts/config --enable CONFIG_MFD_INTEL_LPSS
+          ./scripts/config --enable CONFIG_MFD_INTEL_LPSS_ACPI
+          ./scripts/config --enable CONFIG_MFD_INTEL_LPSS_PCI
+          ./scripts/config --enable CONFIG_INTEL_IDMA64
+          ./scripts/config --enable CONFIG_I2C_DESIGNWARE_CORE
+          ./scripts/config --enable CONFIG_I2C_DESIGNWARE_PLATFORM
+          ./scripts/config --enable CONFIG_I2C_DESIGNWARE_PCI
+          ./scripts/config --enable CONFIG_I2C_HID_ACPI
+          ./scripts/config --enable CONFIG_I2C_HID_CORE
+          ./scripts/config --enable CONFIG_HID_MULTITOUCH
+          ./scripts/config --enable CONFIG_HID_ELAN
+          ./scripts/config --module CONFIG_INTEL_HID_EVENT
+          ./scripts/config --module CONFIG_HP_WMI
+          ./scripts/config --module CONFIG_HID_NINTENDO
+          ./scripts/config --module CONFIG_HID_PLAYSTATION
+
+          # 7. Disable huge non-Intel GPU drivers (AMD/NVIDIA/VM) for fast ~10m compile
           ./scripts/config --disable CONFIG_DRM_AMDGPU
           ./scripts/config --disable CONFIG_DRM_RADEON
           ./scripts/config --disable CONFIG_DRM_NOUVEAU
@@ -128,20 +183,334 @@ jobs:
 
           make ARCH=x86_64 olddefconfig
 
-          echo "=== VERIFYING REQUIRED CONFIGS ==="
-          grep -E "^CONFIG_(DEVTMPFS|BPF_JIT|RTW89_8852BTE|FW_LOADER_COMPRESS_ZSTD|NTFS3_FS|ANDROID_BINDERFS|OVERLAY_FS|EROFS_FS|DRM_I915)" .config
+          echo "=== VERIFYING REQUIRED CONFIGS (WIFI + TOUCHPAD + AUDIO + VIDEO + BRIDGE) ==="
+          grep -E "^CONFIG_(DEVTMPFS|BINFMT_MISC|BPF_JIT|RTW89_8852BTE|FW_LOADER_COMPRESS_ZSTD|NTFS3_FS|PINCTRL_ALDERLAKE|I2C_HID_ACPI|HID_MULTITOUCH|MFD_INTEL_LPSS_PCI|SND_SOC_SOF_ALDERLAKE|SND_SOC_SOF_HDA=|SND_HDA_CODEC_REALTEK|INPUT_UINPUT|DRM_I915)" .config
           grep -q "^CONFIG_DEVTMPFS=y" .config
+          grep -q "^CONFIG_BINFMT_MISC=y" .config
           grep -q "^CONFIG_BPF_JIT=y" .config
           grep -q "^CONFIG_RTW89_8852BTE=m" .config
           grep -q "^CONFIG_FW_LOADER_COMPRESS_ZSTD=y" .config
           grep -q "^CONFIG_NTFS3_FS=y" .config
+          grep -q "^CONFIG_PINCTRL_ALDERLAKE=y" .config
+          grep -q "^CONFIG_I2C_HID_ACPI=y" .config
+          grep -q "^CONFIG_HID_MULTITOUCH=y" .config
+          grep -q "^CONFIG_MFD_INTEL_LPSS_PCI=y" .config
+          grep -q "^CONFIG_SND_SOC_SOF_ALDERLAKE=m" .config
+          grep -q "^CONFIG_SND_SOC_SOF_HDA=m" .config
+          grep -q "^CONFIG_INPUT_UINPUT=y" .config
 
       - name: Compile kernel & modules
         working-directory: kernel-src
         run: |
           make ARCH=x86_64 -j$(nproc) bzImage modules
 
-      - name: Package kernel and modules.sfs
+      - name: Build static native Android TV Web Remote + uinput daemon (tvremote_server)
+        run: |
+          mkdir -p out
+          cat <<'CEOF' > tvremote_server.c
+          #define _GNU_SOURCE
+          #include <arpa/inet.h>
+          #include <errno.h>
+          #include <fcntl.h>
+          #include <linux/uinput.h>
+          #include <netinet/in.h>
+          #include <signal.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <sys/ioctl.h>
+          #include <sys/socket.h>
+          #include <sys/stat.h>
+          #include <sys/time.h>
+          #include <unistd.h>
+
+          static int ufd = -1;
+          static char html_path[512] = "/data/local/tmp/tvremote/index.html";
+          static char device_name[128] = "Laptop Android TV 16";
+
+          static int init_uinput(void) {
+              int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+              if (fd < 0) fd = open("/dev/input/uinput", O_WRONLY | O_NONBLOCK);
+              if (fd < 0) return -1;
+
+              ioctl(fd, UI_SET_EVBIT, EV_KEY);
+              ioctl(fd, UI_SET_EVBIT, EV_REL);
+              ioctl(fd, UI_SET_EVBIT, EV_SYN);
+
+              for (int k = 1; k <= 248; k++) ioctl(fd, UI_SET_KEYBIT, k);
+              ioctl(fd, UI_SET_KEYBIT, BTN_LEFT);
+              ioctl(fd, UI_SET_KEYBIT, BTN_RIGHT);
+              ioctl(fd, UI_SET_KEYBIT, BTN_MIDDLE);
+              ioctl(fd, UI_SET_KEYBIT, KEY_OK);
+              ioctl(fd, UI_SET_KEYBIT, KEY_SELECT);
+
+              ioctl(fd, UI_SET_RELBIT, REL_X);
+              ioctl(fd, UI_SET_RELBIT, REL_Y);
+              ioctl(fd, UI_SET_RELBIT, REL_WHEEL);
+              ioctl(fd, UI_SET_RELBIT, REL_HWHEEL);
+
+              struct uinput_setup usetup;
+              memset(&usetup, 0, sizeof(usetup));
+              usetup.id.bustype = BUS_VIRTUAL;
+              usetup.id.vendor  = 0x18d1;
+              usetup.id.product = 0x5201;
+              snprintf(usetup.name, UINPUT_MAX_NAME_SIZE, "TVBoxPro Virtual Remote");
+              ioctl(fd, UI_DEV_SETUP, &usetup);
+              if (ioctl(fd, UI_DEV_CREATE) < 0) {
+                  close(fd);
+                  return -1;
+              }
+              return fd;
+          }
+
+          static void emit(int type, int code, int val) {
+              if (ufd < 0) return;
+              struct input_event ev;
+              memset(&ev, 0, sizeof(ev));
+              ev.type = (unsigned short)type;
+              ev.code = (unsigned short)code;
+              ev.value = val;
+              ssize_t _r = write(ufd, &ev, sizeof(ev));
+              (void)_r;
+          }
+
+          static void emit_key(int code, int with_shift) {
+              if (code <= 0 || code > 511) return;
+              if (with_shift) { emit(EV_KEY, KEY_LEFTSHIFT, 1); emit(EV_SYN, SYN_REPORT, 0); }
+              emit(EV_KEY, code, 1); emit(EV_SYN, SYN_REPORT, 0);
+              usleep(12000);
+              emit(EV_KEY, code, 0); emit(EV_SYN, SYN_REPORT, 0);
+              if (with_shift) { emit(EV_KEY, KEY_LEFTSHIFT, 0); emit(EV_SYN, SYN_REPORT, 0); }
+          }
+
+          static void run_android_sh(const char *cmd) {
+              pid_t p = fork();
+              if (p == 0) {
+                  int dn = open("/dev/null", O_RDWR);
+                  if (dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); close(dn); }
+                  execl("/system/bin/sh", "sh", "-c", cmd, (char *)NULL);
+                  _exit(127);
+              }
+          }
+
+          static void write_all(int fd, const char *buf, size_t len) {
+              size_t off = 0;
+              while (off < len) {
+                  ssize_t n = write(fd, buf + off, len - off);
+                  if (n <= 0) break;
+                  off += (size_t)n;
+              }
+          }
+
+          static void send_json(int cfd, const char *json) {
+              char hdr[512];
+              size_t blen = strlen(json);
+              int hlen = snprintf(hdr, sizeof(hdr),
+                  "HTTP/1.1 200 OK\r\n"
+                  "Content-Type: application/json\r\n"
+                  "Access-Control-Allow-Origin: *\r\n"
+                  "Cache-Control: no-store\r\n"
+                  "Content-Length: %zu\r\n"
+                  "Connection: close\r\n\r\n", blen);
+              write_all(cfd, hdr, (size_t)hlen);
+              write_all(cfd, json, blen);
+          }
+
+          static void send_html(int cfd) {
+              int fd = open(html_path, O_RDONLY);
+              if (fd < 0) {
+                  const char *fb = "<html><head><title>TV Box Pro Remote</title></head><body>OK</body></html>";
+                  char hdr[256];
+                  int hlen = snprintf(hdr, sizeof(hdr),
+                      "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                      strlen(fb));
+                  write_all(cfd, hdr, (size_t)hlen);
+                  write_all(cfd, fb, strlen(fb));
+                  return;
+              }
+              struct stat st;
+              if (fstat(fd, &st) < 0 || st.st_size <= 0) { close(fd); return; }
+              char hdr[512];
+              int hlen = snprintf(hdr, sizeof(hdr),
+                  "HTTP/1.1 200 OK\r\n"
+                  "Content-Type: text/html; charset=utf-8\r\n"
+                  "Access-Control-Allow-Origin: *\r\n"
+                  "Cache-Control: no-cache\r\n"
+                  "Content-Length: %lld\r\n"
+                  "Connection: close\r\n\r\n", (long long)st.st_size);
+              write_all(cfd, hdr, (size_t)hlen);
+              char buf[8192];
+              ssize_t n;
+              while ((n = read(fd, buf, sizeof(buf))) > 0) write_all(cfd, buf, (size_t)n);
+              close(fd);
+          }
+
+          static void get_res(int *w, int *h) {
+              *w = 1920; *h = 1080;
+              FILE *f = fopen("/data/local/tmp/tvremote/tv_res", "r");
+              if (f) {
+                  int rw = 0, rh = 0;
+                  if (fscanf(f, "%d %d", &rw, &rh) == 2 && rw > 100 && rh > 100) { *w = rw; *h = rh; }
+                  fclose(f);
+              }
+          }
+
+          static void handle_client(int cfd) {
+              struct timeval tv = { 2, 0 };
+              setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+              setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+              char req[2048];
+              ssize_t n = read(cfd, req, sizeof(req) - 1);
+              if (n <= 0) return;
+              req[n] = '\0';
+
+              char method[16] = {0}, path[512] = {0};
+              if (sscanf(req, "%15s %511s", method, path) < 2) return;
+              char *q = strchr(path, '?');
+              if (q) *q = '\0';
+
+              if (strcmp(path, "/ping") == 0) {
+                  char resp[256];
+                  snprintf(resp, sizeof(resp),
+                      "{\"app\":\"TVBoxProRemote\",\"name\":\"%s\",\"platform\":\"android-x86\",\"version\":\"2.0\"}",
+                      device_name);
+                  send_json(cfd, resp);
+                  return;
+              }
+              if (strncmp(path, "/k/", 3) == 0) {
+                  int k = atoi(path + 3);
+                  send_json(cfd, "{\"ok\":true}");
+                  if (ufd >= 0) emit_key(k, 0);
+                  return;
+              }
+              if (strncmp(path, "/ks/", 4) == 0) {
+                  int k = atoi(path + 4);
+                  send_json(cfd, "{\"ok\":true}");
+                  if (ufd >= 0) emit_key(k, 1);
+                  return;
+              }
+              if (strncmp(path, "/t/", 3) == 0) {
+                  send_json(cfd, "{\"ok\":true}");
+                  char *seq = path + 3;
+                  char *save = NULL;
+                  for (char *tok = strtok_r(seq, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
+                      if (tok[0] == 's') emit_key(atoi(tok + 1), 1);
+                      else emit_key(atoi(tok), 0);
+                      usleep(10000);
+                  }
+                  return;
+              }
+              if (strncmp(path, "/m/", 3) == 0) {
+                  int dx = 0, dy = 0;
+                  sscanf(path + 3, "%d/%d", &dx, &dy);
+                  send_json(cfd, "{\"ok\":true}");
+                  if (dx != 0) emit(EV_REL, REL_X, dx);
+                  if (dy != 0) emit(EV_REL, REL_Y, dy);
+                  emit(EV_SYN, SYN_REPORT, 0);
+                  return;
+              }
+              if (strncmp(path, "/mw/", 4) == 0) {
+                  int st = atoi(path + 4);
+                  send_json(cfd, "{\"ok\":true}");
+                  emit(EV_REL, REL_WHEEL, st);
+                  emit(EV_SYN, SYN_REPORT, 0);
+                  return;
+              }
+              if (strcmp(path, "/mc") == 0) {
+                  send_json(cfd, "{\"ok\":true}");
+                  emit_key(BTN_LEFT, 0);
+                  return;
+              }
+              if (strcmp(path, "/mr") == 0) {
+                  send_json(cfd, "{\"ok\":true}");
+                  emit_key(BTN_RIGHT, 0);
+                  return;
+              }
+              if (strcmp(path, "/voice") == 0) {
+                  send_json(cfd, "{\"ok\":true}");
+                  run_android_sh("input keyevent 219");
+                  return;
+              }
+              if (strncmp(path, "/tap/", 5) == 0) {
+                  int nx = 500, ny = 500, w, h;
+                  sscanf(path + 5, "%d/%d", &nx, &ny);
+                  send_json(cfd, "{\"ok\":true}");
+                  get_res(&w, &h);
+                  char cmd[128];
+                  snprintf(cmd, sizeof(cmd), "input tap %d %d", w * nx / 1000, h * ny / 1000);
+                  run_android_sh(cmd);
+                  return;
+              }
+              if (strncmp(path, "/swipe/", 7) == 0) {
+                  int x1 = 500, y1 = 500, x2 = 500, y2 = 500, w, h;
+                  sscanf(path + 7, "%d/%d/%d/%d", &x1, &y1, &x2, &y2);
+                  send_json(cfd, "{\"ok\":true}");
+                  get_res(&w, &h);
+                  char cmd[160];
+                  snprintf(cmd, sizeof(cmd), "input swipe %d %d %d %d 220",
+                      w * x1 / 1000, h * y1 / 1000, w * x2 / 1000, h * y2 / 1000);
+                  run_android_sh(cmd);
+                  return;
+              }
+              if (strncmp(path, "/app/", 5) == 0) {
+                  const char *app = path + 5;
+                  send_json(cfd, "{\"ok\":true}");
+                  if (strcmp(app, "xupertv") == 0) run_android_sh("monkey -p com.netxxus.vip 1");
+                  else if (strcmp(app, "smarttube") == 0) run_android_sh("monkey -p org.smarttube.stable 1 || monkey -p com.teamsmart.videomanager.tv 1");
+                  else if (strcmp(app, "downloader") == 0) run_android_sh("monkey -p com.esaba.downloader 1");
+                  else if (strcmp(app, "youtube") == 0) run_android_sh("monkey -p com.google.android.youtube.tv 1");
+                  else if (strcmp(app, "settings") == 0) run_android_sh("am start -a android.settings.SETTINGS");
+                  return;
+              }
+              send_html(cfd);
+          }
+
+          int main(int argc, char **argv) {
+              signal(SIGPIPE, SIG_IGN);
+              signal(SIGCHLD, SIG_IGN);
+              int port = 8080;
+              if (argc > 1) port = atoi(argv[1]);
+              if (argc > 2) snprintf(html_path, sizeof(html_path), "%s", argv[2]);
+              if (argc > 3) snprintf(device_name, sizeof(device_name), "%s", argv[3]);
+
+              for (int i = 0; i < 15 && ufd < 0; i++) {
+                  ufd = init_uinput();
+                  if (ufd < 0) sleep(1);
+              }
+
+              int sfd = socket(AF_INET, SOCK_STREAM, 0);
+              if (sfd < 0) return 1;
+              int one = 1;
+              setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+              struct sockaddr_in addr;
+              memset(&addr, 0, sizeof(addr));
+              addr.sin_family = AF_INET;
+              addr.sin_addr.s_addr = INADDR_ANY;
+              addr.sin_port = htons((uint16_t)port);
+              if (bind(sfd, (struct sockaddr *)&addr, sizeof(addr)) < 0) return 2;
+              if (listen(sfd, 32) < 0) return 3;
+
+              while (1) {
+                  int cfd = accept(sfd, NULL, NULL);
+                  if (cfd < 0) {
+                      if (errno == EINTR) continue;
+                      usleep(50000);
+                      continue;
+                  }
+                  handle_client(cfd);
+                  close(cfd);
+              }
+              return 0;
+          }
+          CEOF
+          gcc -static -O2 -Wall -Wextra -o out/tvremote_server tvremote_server.c
+          strip out/tvremote_server
+          ls -lh out/tvremote_server
+          file out/tvremote_server
+
+      - name: Package kernel, modules.sfs and tvremote_server
         working-directory: kernel-src
         run: |
           KREL=$(make -s ARCH=x86_64 kernelrelease)
@@ -154,9 +523,10 @@ jobs:
           rm -f ../modstage/lib/modules/$KREL/build ../modstage/lib/modules/$KREL/source
           depmod -b ../modstage "$KREL"
 
-          echo "=== VERIFYING rtw89_8852bte.ko & 10EC:B520 ==="
-          find ../modstage/lib/modules/$KREL -name "*rtw89*"
+          echo "=== VERIFYING WIFI (10EC:B520), AUDIO (8086:54C8), & BUILTIN TOUCHPAD/BINFMT ==="
           grep -i "10ECd0000B520" ../modstage/lib/modules/$KREL/modules.alias
+          grep -i "8086d000054C8" ../modstage/lib/modules/$KREL/modules.alias
+          grep -E "pinctrl-alderlake|i2c-hid-acpi|hid-multitouch|intel-lpss-pci|binfmt_misc" ../modstage/lib/modules/$KREL/modules.builtin
 
           mksquashfs ../modstage/lib/modules ../out/modules.sfs -comp zstd -no-xattrs -all-root
           ls -lh ../out/
@@ -164,9 +534,10 @@ jobs:
       - name: Upload Nexus Kernel 6.12 Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nexus-kernel-6.12-wifi
+          name: nexus-kernel-6.12-wifi-touchpad-audio
           path: |
             out/kernel
             out/modules.sfs
+            out/tvremote_server
             out/kernel_version.txt
           retention-days: 14
